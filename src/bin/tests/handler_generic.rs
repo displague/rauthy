@@ -58,6 +58,7 @@ async fn test_get_well_known() -> Result<(), Box<dyn Error>> {
     assert_eq!(content.issuer[..content.issuer.len() - 1], get_issuer());
     // RFC 9207
     assert!(content.authorization_response_iss_parameter_supported);
+    assert!(content.client_id_metadata_document_supported);
     // don't test the rest for now as it might change soon again
 
     Ok(())
