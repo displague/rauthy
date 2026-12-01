@@ -270,17 +270,40 @@ VALUES
         }
 
         let sql = "SELECT * FROM auth_providers WHERE id = $1";
-        let slf = if is_hiqlite() {
-            client.query_map_one(sql, params!(id)).await?
+        let res: Result<Self, ErrorResponse> = if is_hiqlite() {
+            client
+                .query_map_one(sql, params!(id))
+                .await
+                .map_err(ErrorResponse::from)
         } else {
-            DB::pg_query_one(sql, &[&id]).await?
+            DB::pg_query_one(sql, &[&id]).await
         };
+        let slf = res.map_err(|err| {
+            if err.error == ErrorResponseType::NotFound {
+                Self::not_found_err()
+            } else {
+                err
+            }
+        })?;
 
         client
             .put(Cache::App, Self::cache_idx(id), &slf, CACHE_TTL_APP)
             .await?;
 
         Ok(slf)
+    }
+
+    fn not_found_err() -> ErrorResponse {
+        ErrorResponse::new(ErrorResponseType::NotFound, "auth provider not found")
+    }
+
+    pub fn validate_enabled(&self) -> Result<(), ErrorResponse> {
+        if self.enabled {
+            Ok(())
+        } else {
+            tracing::warn!(provider_id = %self.id, "auth provider is disabled");
+            Err(Self::not_found_err())
+        }
     }
 
     /// Tries to find an Auth Provider by the given `iss`. This function does not use any caching.
@@ -1642,5 +1665,37 @@ mod tests {
         let raw = "eyJhbGciOiJSUzI1NiIsImtpZCI6InlPeXYtWG1tUVYtUTNrUUVCbkRHVlFGb2hoVTNyaTFiRkY0VEg4VGZYTFUiLCJ0eXAiOiJKV1QifQ.eyJhdWQiOlsiaHR0cHM6Ly9vcGVuaWRjb25uZWN0Lm5ldCJdLCJlbWFpbCI6InRlc3RcdTAwMjZAYXBpdG1hbi5jb20iLCJlbWFpbF92ZXJpZmllZCI6dHJ1ZSwiZXhwIjoxNzE4MjAwNjc2LCJpYXQiOjE3MTgxMTQyNzYsImlzcyI6Imh0dHBzOi8vbGFzdGxvZ2luLmlvIiwibmFtZSI6InRlc3RcdTAwMjYiLCJub25jZSI6IiIsInN1YiI6InRlc3RcdTAwMjZAYXBpdG1hbi5jb20ifQ.IchRsMNdE4isQ9ug8GqFtc_TRkZ3wA1KQw4dqnwqqVgNMcbY3qTuufwRHW-zoLDxQZkNOCl0niJolrLGmSfeSAo0fRtRMrkq41b7hhcnfE2MLBTZbI3E8m2mbxdgGlBJxeOBFdIwhN3meuioxiqnoAdCh1aw8p2dj7TuBaHpNXdREUcB76U1ZXHqSmYFWZDVROzMgVb7PjL2ikPcjksWf-jlFIRrEdbRXm9DygL9LAUFI10IjCZePFv8wjmr0aJS1pXAXYn31hoSWaH0xxoDCmO4t4aBafL392zX6is0i3uRYSu-3L0GJRCT7qmbm_FiGvEqfFQoILslKRvzWG74Ww";
         let claims_bytes = AuthProviderIdClaims::self_as_bytes_from_token(raw).unwrap();
         assert!(AuthProviderIdClaims::try_from(claims_bytes.as_ref()).is_ok());
+    }
+
+    #[test]
+    fn test_validate_enabled() {
+        let mut provider = AuthProvider {
+            id: "prov-1".to_string(),
+            name: "Provider".to_string(),
+            enabled: true,
+            typ: AuthProviderType::Custom,
+            issuer: "https://issuer.example".to_string(),
+            authorization_endpoint: "https://issuer.example/authorize".to_string(),
+            token_endpoint: "https://issuer.example/token".to_string(),
+            userinfo_endpoint: "https://issuer.example/userinfo".to_string(),
+            jwks_endpoint: None,
+            client_id: "client".to_string(),
+            secret: None,
+            scope: "openid".to_string(),
+            admin_claim_path: None,
+            admin_claim_value: None,
+            mfa_claim_path: None,
+            mfa_claim_value: None,
+            use_pkce: true,
+            client_secret_basic: false,
+            client_secret_post: false,
+            auto_onboarding: false,
+            auto_link: false,
+        };
+        assert!(provider.validate_enabled().is_ok());
+
+        provider.enabled = false;
+        let err = provider.validate_enabled().unwrap_err();
+        assert_eq!(err.error, ErrorResponseType::NotFound);
     }
 }
