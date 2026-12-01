@@ -37,6 +37,7 @@ pub async fn login_start<'a>(
     start: ProviderLoginStart,
 ) -> Result<(Cookie<'a>, String, HeaderValue), ErrorResponse> {
     let provider = AuthProvider::find(&payload.provider_id).await?;
+    provider.validate_enabled()?;
 
     if !RauthyConfig::get().vars.atproto.enable && provider.issuer == PROVIDER_ATPROTO {
         return Err(ErrorResponse::new(
